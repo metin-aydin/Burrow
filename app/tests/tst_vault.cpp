@@ -10,6 +10,7 @@
 #include "rdp/KeyMapper.h"
 #include <QUrl>
 #include "rdp/RdpClipboard.h"
+#include "rdp/RdpSession.h"
 #include "vnc/VncSession.h"
 #include "vnc/AppleAdaptive.h"
 #include <QImage>
@@ -272,6 +273,39 @@ private slots:
             sent = localsocket::sendSome(fds[0], "x", 1);
         QVERIFY(sent < 0);
         localsocket::close(fds[0]);
+    }
+
+    // RDP pointer shapes (issue #17): 32-bit with alpha arrives bottom-up, monochrome uses the AND mask
+    // for transparency; bad sizes and short masks give no picture.
+    void rdpPointerImage()
+    {
+        // 2x2, rows bottom-up, BGRA: bottom row blue + transparent, top row red + half-transparent green.
+        const uchar argb[] = {255, 0, 0, 255,   0, 0, 0, 0,
+                              0, 0, 255, 255,   0, 255, 0, 128};
+        const uchar noAnd[] = {0, 0, 0, 0};   // 1 bpp, rows padded to 2 bytes
+        const QImage img = RdpSession::pointerImage(2, 2, 32, argb, sizeof(argb), noAnd, sizeof(noAnd), nullptr);
+        QCOMPARE(img.size(), QSize(2, 2));
+        QCOMPARE(img.format(), QImage::Format_ARGB32);
+        QCOMPARE(img.pixel(0, 0), qRgba(255, 0, 0, 255));
+        QCOMPARE(qAlpha(img.pixel(1, 0)), 128);
+        QCOMPARE(qGreen(img.pixel(1, 0)), 255);
+        QCOMPARE(img.pixel(0, 1), qRgba(0, 0, 255, 255));
+        QCOMPARE(qAlpha(img.pixel(1, 1)), 0);
+
+        // Monochrome 3x2, both rows alike: black (AND 0, XOR 0), white (0, 1), transparent (1, 0).
+        const uchar xorBits[] = {0x40, 0, 0x40, 0}, andBits[] = {0x20, 0, 0x20, 0};
+        const QImage mono = RdpSession::pointerImage(3, 2, 1, xorBits, sizeof(xorBits), andBits, sizeof(andBits), nullptr);
+        QCOMPARE(mono.size(), QSize(3, 2));
+        for (int y = 0; y < 2; ++y) {
+            QCOMPARE(mono.pixel(0, y), qRgba(0, 0, 0, 255));
+            QCOMPARE(mono.pixel(1, y), qRgba(255, 255, 255, 255));
+            QCOMPARE(qAlpha(mono.pixel(2, y)), 0);
+        }
+
+        QVERIFY(RdpSession::pointerImage(0, 2, 32, argb, sizeof(argb), noAnd, sizeof(noAnd), nullptr).isNull());
+        QVERIFY(RdpSession::pointerImage(385, 2, 32, argb, sizeof(argb), noAnd, sizeof(noAnd), nullptr).isNull());
+        QVERIFY(RdpSession::pointerImage(2, 2, 32, nullptr, 0, noAnd, sizeof(noAnd), nullptr).isNull());
+        QVERIFY(RdpSession::pointerImage(2, 2, 32, argb, 8, noAnd, sizeof(noAnd), nullptr).isNull());   // short XOR mask
     }
 
     // Same vector as agent/vector_test.go: Burrow and burrow-agent sign and read pairing codes alike.

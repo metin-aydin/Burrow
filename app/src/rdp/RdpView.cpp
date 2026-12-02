@@ -61,8 +61,10 @@ void RdpView::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometr
 {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     update();   // the picture's place follows the item's size
-    if (newGeometry.size() != oldGeometry.size())
+    if (newGeometry.size() != oldGeometry.size()) {
         m_resizeTimer.start();
+        applyCursor(false);   // the pointer keeps the picture's scale
+    }
 }
 
 void RdpView::setSession(RemoteSession *s)
@@ -85,17 +87,12 @@ void RdpView::setSession(RemoteSession *s)
         });
         connect(s, &RemoteSession::desktopSizeChanged, this, [this] {
             refreshFrame();
+            applyCursor(false);
             if (m_monitor >= 0)
                 m_resizeTimer.start();   // monitors became known (or changed): fit ours to this view
         });
-        // The remote pointer's shape, where the protocol sends one (a Mac's I-beam, hand, resize arrows).
-        connect(s, &RemoteSession::cursorChanged, this, [this] {
-            const QImage img = m_session ? m_session->cursorImage() : QImage();
-            if (img.isNull())
-                unsetCursor();
-            else
-                setCursor(QCursor(QPixmap::fromImage(img), m_session->cursorHotspot().x(), m_session->cursorHotspot().y()));
-        });
+        // The remote pointer's shape, where the protocol sends one (I-beam, hand, resize arrows).
+        connect(s, &RemoteSession::cursorChanged, this, [this] { applyCursor(true); });
         // Show the current picture right away: a static remote screen may not send updates for a while.
         refreshFrame();
         connect(s, &RemoteSession::stateChanged, this, [this] {
@@ -103,6 +100,8 @@ void RdpView::setSession(RemoteSession *s)
                 m_resizeTimer.start();   // match the window as soon as the display channel is up
         });
     }
+    // A view opened later (another monitor's window) shows the pointer the session already has.
+    applyCursor(true);
     emit sessionChanged();
 }
 
@@ -112,6 +111,7 @@ void RdpView::setMonitor(int m)
         return;
     m_monitor = m;
     refreshFrame();
+    applyCursor(false);
     m_resizeTimer.start();   // the monitor now shown takes this view's size
     emit monitorChanged();
 }
@@ -194,6 +194,37 @@ QRectF RdpView::targetRect() const
         return QRectF(QPointF(0, 0), view);
     QSizeF size = src.scaled(view, Qt::KeepAspectRatio);
     return QRectF(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size);
+}
+
+double RdpView::cursorScale() const
+{
+    // Logical pixels per desktop pixel, horizontally (a slightly stretched picture uses the width).
+    const QRectF target = targetRect();
+    const QRect src = sourceRect();
+    if (target.isEmpty() || src.isEmpty())
+        return 1.0;
+    const double k = qBound(0.25, target.width() / src.width(), 4.0);
+    return qAbs(k - 1.0) < 0.05 ? 1.0 : k;   // nearly 1:1 stays sharp rather than resampled
+}
+
+void RdpView::applyCursor(bool shapeChanged)
+{
+    const QImage img = m_session ? m_session->cursorImage() : QImage();
+    if (img.isNull()) {
+        if (shapeChanged || m_cursorScale != 0)
+            unsetCursor();
+        m_cursorScale = 0;
+        return;
+    }
+    const double k = m_session->scalesCursor() ? cursorScale() : 1.0;
+    if (!shapeChanged && qFuzzyCompare(k, m_cursorScale))
+        return;   // only the view's size changed, not the pointer's scale
+    m_cursorScale = k;
+    QPixmap pixmap = QPixmap::fromImage(img);
+    // The pixmap's ratio sets its size on screen; the hotspot is in that (logical) size.
+    pixmap.setDevicePixelRatio(1.0 / k);
+    const QPoint hot = m_session->cursorHotspot();
+    setCursor(QCursor(pixmap, qRound(hot.x() * k), qRound(hot.y() * k)));
 }
 
 // Render thread, while the GUI thread waits: a black background, then the picture as a grid of

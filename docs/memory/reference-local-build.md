@@ -23,6 +23,14 @@ cmake --build build
   Dağıtım CI'da yapılır.
 - openconnect 9.12 bu Mac'te zaten kurulu (`/opt/homebrew/opt/openconnect`), GP ön testi için hazır.
 
+## Yerel RDP test sunucusu
+
+- `--seed-demo` + `BURROW_VAULT=<geçici yol>` (gerçek kasaya dokunmaz) + `BURROW_DEMO_PASSWORD`,
+  `BURROW_DEMO_CONNECT=host:port:user:pass`, `BURROW_DEMO_TRUST=1`, `BURROW_GRAB=<png>`.
+- Docker'da Ubuntu 24.04 + `freerdp3-shadow-x11` (`freerdp-shadow-cli3 -auth /sec:tls`) + Xvfb çalışır, ama
+  imleç şekli göndermez (yalnız `SetDefault`); imleç işini birim testle ya da gerçek Windows'ta doğrula.
+- `qDebug` çıktısı uygulamanın log yönlendirmesinde görünmüyor; geçici teşhis için `qInfo` kullan.
+
 ## Linux (Docker ile, bu Mac'te)
 
 - Ubuntu 24.04 konteynerinde `sh tools/linux-deps.sh /opt/burrow-deps` (Qt 6.10.1 + FreeRDP 3.33.1 kurar),

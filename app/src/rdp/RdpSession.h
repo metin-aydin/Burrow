@@ -18,6 +18,7 @@
 
 struct rdp_freerdp;
 struct rdp_gdi;
+struct gdi_palette;
 
 // One RDP connection, driven by FreeRDP 3 on a worker thread (ADR 0001).
 // The decoded desktop is kept in `frame()`; input is sent from the GUI thread.
@@ -92,10 +93,19 @@ public:
     void onChannelConnected(const char *name, void *iface);
     void onChannelDisconnected(const char *name);
     void onServerMonitors(const QList<QRect> &monitors, const QSize &desktop, bool handedOver);   // worker thread
+    // The remote pointer's shape (worker thread): null image = the local arrow, a transparent one = hidden.
+    void onPointer(const QImage &image, const QPoint &hotspot);
+    // A pointer shape as the server sends it (XOR and AND masks, bottom-up) → ARGB32 picture; null if it
+    // can't be used (bad size or masks).
+    static QImage pointerImage(quint32 width, quint32 height, quint32 xorBpp, const uchar *xorMask, quint32 xorLength,
+                               const uchar *andMask, quint32 andLength, const gdi_palette *palette);
     void *origResetGraphics = nullptr;   // the GDI's GFX reset handler we chain to
     int connectSocket(const char *hostname, int port);   // TCPConnect replacement (worker thread)
     bool clipboardEnabled() const { return m_clip && m_clip->enabled(); }
     int scale() const override { return m_p.scale; }
+    QImage cursorImage() const override { return m_cursor; }
+    QPoint cursorHotspot() const override { return m_cursorHot; }
+    bool scalesCursor() const override { return true; }
 
 private:
     void run();
@@ -113,6 +123,8 @@ private:
     QString m_error;
     QString m_phase = QStringLiteral("connecting");
     bool m_wasConnected = false;
+    QImage m_cursor;     // GUI thread
+    QPoint m_cursorHot;
     mutable QMutex m_frameLock;
     QImage m_frame;
     KeyMapper m_keys;

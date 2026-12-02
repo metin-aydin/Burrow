@@ -2,8 +2,26 @@
 
 En yeni kayıt en üstte.
 
+## 2026-12-02
+
+- **Issue #17 (eetaskin, RDP → Windows 11): uzak imleç şekli ve kenardan boyutlandırma.**
+  - `RdpSession` artık FreeRDP pointer callback'lerini kaydediyor (`registerPointer`, `postConnect`'te `gdi_init`'ten
+    sonra): `New` şekli bir kez ARGB32'ye çevirir (`RdpSession::pointerImage`, 384x384 sınırı), `Set` GUI iş
+    parçacığına gönderir, `SetNull` gizli (saydam 1x1), `SetDefault` yerel ok; `SetPosition` yok sayılır (yerel fare
+    oynatılmaz). Oturum kapanınca imleç sıfırlanır (gizli imleç pencerede kalmasın).
+  - `RdpView::applyCursor`: RDP imleci resmin ölçeğinde çizilir (`RemoteSession::scalesCursor`, pixmap DPR = 1/k,
+    hotspot mantıksal piksel; k ≈ 1 ise 1). VNC eskisi gibi kendi boyutunda. Sonradan açılan monitör penceresi de
+    oturumun mevcut imlecini alır.
+  - Boyutlandırma: Windows 11'in boyutlandırma alanı çerçevenin dışındaki görünmez şerit; imleç değişmediği için
+    bulunamıyordu. Fare yolu (`toRemote`, sürükleme) incelendi, çizimle tutarlı, ayrı bir hata bulunmadı.
+  - `tst_vault rdpPointerImage`: 32 bit alfa (alttan üste satırlar), monokrom AND/XOR, hatalı boyut/kısa maske.
+    Docker'daki X11 shadow sunucusuyla bağlantı denendi: callback zinciri çalışıyor ama bu sunucu yalnız
+    `SetDefault` gönderiyor, şekil göndermiyor. Gerçek Windows'ta denenmedi.
+
 ## 2026-11-25
 
+- **0.5.1 yayımlandı** (PR #16, merge `7bc7a81`): issue #13, #14, #15 düzeltmeleri; issue'lar `Closes` ile kapandı.
+  Release işinin tüm adımları geçti; mac-arm64, mac-x64, windows-x64 (setup + portable), linux AppImage + deb ve `latest.json` yüklendi.
 - **Windows issue'ları #13, #14, #15 (tek commit, `development`):**
   - #13: Windows'ta `Ctrl+Win+F` sistemce ayrılmış (Find Computers). Tam ekran kısayolu artık `Theme.fullScreenKeys`:
     Windows'ta `Ctrl+Alt+Enter` (ana ve keypad Enter), diğerlerinde `Ctrl+Meta+F`. DeviceEditor ipucu
