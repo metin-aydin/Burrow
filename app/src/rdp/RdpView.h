@@ -52,6 +52,11 @@ private:
     QRect sourceRect() const;   // the part of the desktop this view shows
     QRectF targetRect() const;
     QPoint toRemote(const QPointF &p) const;
+    // The remote pointer's shape as this view's cursor, at the picture's scale where the session asks for
+    // it. `shapeChanged` false: only re-applied if the scale changed (view or desktop resized).
+    void applyCursor(bool shapeChanged);
+    double cursorScale() const;
+    double m_cursorScale = 0;   // scale of the cursor set now; 0 = the local arrow
     // While a button is held the mouse stays grabbed by this view, so a drag past its edge is mapped
     // through the view of the same session under the cursor (another remote monitor's window).
     QPoint dragToRemote(const QMouseEvent *e) const;

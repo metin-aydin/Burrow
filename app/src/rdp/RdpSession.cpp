@@ -19,6 +19,8 @@
 #include <freerdp/error.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/gdi/gdi.h>
+#include <freerdp/codec/color.h>
+#include <freerdp/graphics.h>
 #include <freerdp/input.h>
 #include <freerdp/settings.h>
 #include <freerdp/transport_io.h>
@@ -87,6 +89,85 @@ UINT resetGraphics(RdpgfxClientContext *gfx, const RDPGFX_RESET_GRAPHICS_PDU *pd
     return orig ? orig(gfx, pdu) : CHANNEL_RC_OK;
 }
 
+// The remote pointer (worker thread). FreeRDP keeps each shape the server sends, and caches, as an
+// rdpPointer; ours also carries its picture, converted once when the shape arrives.
+struct BurrowPointer
+{
+    rdpPointer pointer;   // must be first
+    QImage *image;        // null: a shape we couldn't use, shown as the local arrow
+};
+
+BOOL pointerNew(rdpContext *ctx, rdpPointer *pointer)
+{
+    auto *p = reinterpret_cast<BurrowPointer *>(pointer);
+    p->image = nullptr;
+    // A shape we can't use is kept as "no picture" rather than failing the update (which would end the
+    // session).
+    const QImage img = RdpSession::pointerImage(pointer->width, pointer->height, pointer->xorBpp,
+                                                pointer->xorMaskData, pointer->lengthXorMask,
+                                                pointer->andMaskData, pointer->lengthAndMask,
+                                                ctx->gdi ? &ctx->gdi->palette : nullptr);
+    if (!img.isNull()) {
+        qDebug("rdp: pointer shape %ux%u, %u bpp", pointer->width, pointer->height, pointer->xorBpp);
+        p->image = new QImage(img);
+    }
+    return TRUE;
+}
+
+void pointerFree(rdpContext *, rdpPointer *pointer)
+{
+    auto *p = reinterpret_cast<BurrowPointer *>(pointer);
+    delete p->image;   // FreeRDP frees the masks and the struct itself
+    p->image = nullptr;
+}
+
+BOOL pointerSet(rdpContext *ctx, rdpPointer *pointer)
+{
+    const auto *p = reinterpret_cast<const BurrowPointer *>(pointer);
+    if (!p->image) {
+        sessionOf(ctx)->onPointer(QImage(), {});
+        return TRUE;
+    }
+    const QPoint hot(qBound(0, int(pointer->xPos), p->image->width() - 1),
+                     qBound(0, int(pointer->yPos), p->image->height() - 1));
+    sessionOf(ctx)->onPointer(*p->image, hot);   // shares the pixels, never written again
+    return TRUE;
+}
+
+// The server hides the pointer (e.g. while typing, or a video player): an empty picture, not the arrow.
+BOOL pointerSetNull(rdpContext *ctx)
+{
+    QImage blank(1, 1, QImage::Format_ARGB32);
+    blank.fill(Qt::transparent);
+    sessionOf(ctx)->onPointer(blank, {});
+    return TRUE;
+}
+
+BOOL pointerSetDefault(rdpContext *ctx)
+{
+    sessionOf(ctx)->onPointer(QImage(), {});
+    return TRUE;
+}
+
+// The server moved the pointer (an app warping it). The local mouse is left where the user put it.
+BOOL pointerSetPosition(rdpContext *, UINT32, UINT32)
+{
+    return TRUE;
+}
+
+void registerPointer(rdpGraphics *graphics)
+{
+    rdpPointer pointer{};
+    pointer.size = sizeof(BurrowPointer);
+    pointer.New = pointerNew;
+    pointer.Free = pointerFree;
+    pointer.Set = pointerSet;
+    pointer.SetNull = pointerSetNull;
+    pointer.SetDefault = pointerSetDefault;
+    pointer.SetPosition = pointerSetPosition;
+    graphics_register_pointer(graphics, &pointer);
+}
+
 void onChannelConnected(void *context, const ChannelConnectedEventArgs *e)
 {
     sessionOf(static_cast<rdpContext *>(context))->onChannelConnected(e->name, e->pInterface);
@@ -128,6 +209,8 @@ BOOL postConnect(freerdp *instance)
         return FALSE;
     instance->context->update->EndPaint = endPaint;
     instance->context->update->DesktopResize = desktopResize;
+    // The remote pointer's shapes (resize arrows, I-beam, hand) replace the local arrow over the picture.
+    registerPointer(instance->context->graphics);
     sessionOf(instance->context)->onResize(instance->context->gdi);
     return TRUE;
 }
@@ -362,6 +445,12 @@ void RdpSession::setState(const QString &state, const QString &error)
         if (state == QLatin1String("connected"))
             m_wasConnected = true;
         emit stateChanged();
+        // A closed session's pointer (perhaps a hidden one) mustn't stay over its window.
+        if (state == QLatin1String("closed") && !m_cursor.isNull()) {
+            m_cursor = QImage();
+            m_cursorHot = {};
+            emit cursorChanged();
+        }
         if (state == QLatin1String("closed"))
             emit closed(this);
     }, Qt::QueuedConnection);
@@ -550,6 +639,39 @@ void RdpSession::onPaint(rdpGdi *gdi, int x, int y, int w, int h)
         }
     }
     emit frameUpdated(r);
+}
+
+QImage RdpSession::pointerImage(quint32 width, quint32 height, quint32 xorBpp, const uchar *xorMask,
+                                quint32 xorLength, const uchar *andMask, quint32 andLength, const gdi_palette *palette)
+{
+    // Untrusted sizes and masks; the protocol's largest pointer is 384x384 (TS_LARGE_POINTER_CAPABILITYSET).
+    // FreeRDP checks the masks' lengths against the size and depth.
+    constexpr quint32 kMaxSide = 384;
+    if (width == 0 || height == 0 || width > kMaxSide || height > kMaxSide || !xorMask)
+        return {};
+    // BGRA32 is QImage::Format_ARGB32's byte order on little-endian machines (straight alpha). The masks
+    // are stored bottom-up; FreeRDP turns them the right way up and applies the AND mask.
+    QImage img(int(width), int(height), QImage::Format_ARGB32);
+    if (img.isNull()
+        || !freerdp_image_copy_from_pointer_data(img.bits(), PIXEL_FORMAT_BGRA32, UINT32(img.bytesPerLine()), 0, 0,
+                                                 width, height, xorMask, xorLength, andMask, andLength, xorBpp,
+                                                 palette))
+        return {};
+    return img;
+}
+
+void RdpSession::onPointer(const QImage &image, const QPoint &hotspot)
+{
+    QMetaObject::invokeMethod(this, [this, image, hotspot] {
+        if (m_state == QLatin1String("closed"))
+            return;
+        // Cached shapes come back as the same picture; only a real change reaches the views.
+        if (image.cacheKey() == m_cursor.cacheKey() && image.isNull() == m_cursor.isNull() && hotspot == m_cursorHot)
+            return;
+        m_cursor = image;
+        m_cursorHot = hotspot;
+        emit cursorChanged();
+    }, Qt::QueuedConnection);
 }
 
 QString RdpSession::pinFor(const QString &fingerprint) const

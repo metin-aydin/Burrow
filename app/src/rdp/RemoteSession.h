@@ -64,6 +64,9 @@ public:
     // The remote pointer's shape, when the protocol sends one (null image = keep the local arrow).
     virtual QImage cursorImage() const { return {}; }
     virtual QPoint cursorHotspot() const { return {}; }
+    // True: the shape is in desktop pixels and the view draws it at the picture's scale (RDP: a Retina
+    // desktop's double-size pointer comes out the usual size). False: shown at its own size (VNC).
+    virtual bool scalesCursor() const { return false; }
 
 signals:
     void stateChanged();
