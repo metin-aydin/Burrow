@@ -4,6 +4,11 @@ En yeni kayıt en üstte.
 
 ## 2026-12-02
 
+- **0.5.2 yayımlandı** (PR #20, merge `2e92f8a`, kullanıcı merge etti): issue #17 düzeltmesi; issue kapandı. Merge'e
+  kullanıcının aynı anda aldığı dependabot PR #18 (msys2/setup-msys2 2.33→2.34) ve #19 (netcore tailscale.com) da girdi;
+  release notunda yalnız #17 var. Release işinin tüm adımları geçti; mac-arm64, mac-x64, windows-x64 (setup + portable),
+  linux AppImage + deb, burrow-agent ve `latest.json` (0.5.2) yüklendi. CI izleme (Auto-fix) izni bu oturumda
+  verilmedi, bekleme döngüsü de yasak: CI'ı kullanıcı bekleyip merge etti.
 - **Issue #17 (eetaskin, RDP → Windows 11): uzak imleç şekli ve kenardan boyutlandırma.**
   - `RdpSession` artık FreeRDP pointer callback'lerini kaydediyor (`registerPointer`, `postConnect`'te `gdi_init`'ten
     sonra): `New` şekli bir kez ARGB32'ye çevirir (`RdpSession::pointerImage`, 384x384 sınırı), `Set` GUI iş
